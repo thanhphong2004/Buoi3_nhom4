@@ -1,0 +1,127 @@
+#include "main.h"
+#include "lcd_i2c.h"
+#include "keypad.h"
+#include <stdio.h>
+#include <string.h>
+
+extern ADC_HandleTypeDef hadc1;
+
+/* ===== STATE ===== */
+typedef enum {
+    SAFE,
+    GAS_ALERT,
+    FIRE_ALERT
+} State;
+
+State state = SAFE;
+
+/* ===== PASSWORD ===== */
+char password[] = "1234";
+char input[5];
+int index_key = 0;
+
+/* ===== READ GAS ===== */
+uint16_t Read_Gas() {
+    HAL_ADC_Start(&hadc1);
+    HAL_ADC_PollForConversion(&hadc1, 100);
+    return HAL_ADC_GetValue(&hadc1);
+}
+
+/* ===== READ FIRE ===== */
+uint8_t Read_Fire() {
+    return HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_12);
+}
+
+/* ===== ALL OFF ===== */
+void All_OFF() {
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, 0);   // buzzer
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, 0);  // relay1
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_11, 0);  // relay2
+}
+
+/* ===== ACTION ===== */
+void Action_Control() {
+    if(state == SAFE) {
+        All_OFF();
+    }
+    else if(state == GAS_ALERT) {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, 1);    // buzzer
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, 1);   // fan
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_11, 0);
+    }
+    else if(state == FIRE_ALERT) {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, 1);
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_10, 0);
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_11, 1);   // bơm
+    }
+}
+
+/* ===== FSM ===== */
+void Update_State() {
+    uint16_t gas = Read_Gas();
+    uint8_t fire = Read_Fire();
+
+    if(fire == 0) state = FIRE_ALERT;
+    else if(gas > 2000) state = GAS_ALERT;
+    else state = SAFE;
+}
+
+/* ===== LCD ===== */
+void LCD_Display(uint16_t gas) {
+    char buf[16];
+
+    LCD_SetCursor(0,0);
+    sprintf(buf,"Gas:%4d",gas);
+    LCD_Print(buf);
+
+    LCD_SetCursor(1,0);
+    if(state == SAFE) LCD_Print("AN TOAN     ");
+    else if(state == GAS_ALERT) LCD_Print("RO RI GAS   ");
+    else LCD_Print("CO CHAY!!!  ");
+}
+
+/* ===== KEYPAD ===== */
+void Check_Key(char key) {
+    if(key != 0) {
+        input[index_key++] = key;
+
+        if(index_key == 4) {
+            input[4] = '\0';
+
+            if(strcmp(input,password)==0) {
+                state = SAFE;
+                All_OFF();
+            }
+
+            index_key = 0;
+        }
+    }
+}
+
+/* ===== MAIN ===== */
+int main(void)
+{
+    HAL_Init();
+    SystemClock_Config();
+
+    MX_GPIO_Init();
+    MX_ADC_Init();
+    MX_I2C_Init();
+
+    LCD_Init();
+    Keypad_Init();
+
+    while (1)
+    {
+        uint16_t gas = Read_Gas();
+
+        Update_State();
+        Action_Control();
+        LCD_Display(gas);
+
+        char key = Keypad_GetKey();
+        Check_Key(key);
+
+        HAL_Delay(200);
+    }
+}
